@@ -7,7 +7,6 @@ services:
       HOST: 0.0.0.0
       PORT: 8080
       OPENAI_API_KEY:
-      MODEL_API_KEY:
-      MODEL_BASE_URL:
+      MODEL_API_KEY: ${MODEL_API_KEY:-not-needed}
       GITHUB_TOKEN:
     command: make start

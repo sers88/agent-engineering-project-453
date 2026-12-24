@@ -39,7 +39,23 @@ docker compose up --build
 Для живой модели:
 
 - `OPENAI_API_KEY` для провайдера `openai`;
-- `MODEL_API_KEY` и `MODEL_BASE_URL` (или `baseUrl` в запросе) для совместимого провайдера.
+- `MODEL_API_KEY` для совместимого провайдера, адрес Chat Completions API задаётся полем `model.baseUrl` во входном JSON.
+
+Для бесплатной локальной модели через Docker Model Runner ключ не нужен: подойдёт любое непустое значение `MODEL_API_KEY`, например `not-needed`.
+
+### Бесплатная локальная модель
+
+Docker Desktop содержит Docker Model Runner, который поднимает OpenAI-совместимый Chat Completions API без регистрации и оплаты:
+
+```bash
+docker desktop enable model-runner --tcp=12434 --gpu enable
+docker model pull hf.co/unsloth/Qwen3-8B-GGUF:Q4_K_M
+docker model configure --context-size 32768 huggingface.co/unsloth/qwen3-8b-gguf:Q4_K_M
+export MODEL_API_KEY=not-needed
+node src/cli.ts examples/run-local.json --dry-run
+```
+
+`examples/run-local.json` рассчитан на Qwen3 8B с `temperature: 0`. Модель работает локально, платный ключ и интернет для инференса не требуются. Адрес `http://localhost:12434/engines/v1` используется при запуске на хосте, для контейнера Docker Desktop указывается `http://model-runner.docker.internal/engines/v1`. Compose по умолчанию передаёт `MODEL_API_KEY=not-needed`, если переменная не задана. Перед `make test` и `make lint` агент форматирует изменённые файлы приложения через `pnpm exec oxfmt`.
 
 Для публикации в GitHub: `GITHUB_TOKEN`, `GH_TOKEN` или авторизация `gh auth token`. Токен не попадает в модель, состояние и артефакты. При указанном `github.apiBase` токен не передаётся.
 

@@ -1,4 +1,5 @@
-﻿import { OpenAIProvider, Usage } from "@openai/agents";
+import { OpenAIProvider, Usage } from "@openai/agents";
+import OpenAI from "openai";
 import type { Model, ModelRequest, ModelResponse, StreamEvent } from "@openai/agents";
 import type { ModelConfig, ModelReply } from "./types.ts";
 import { DomainError } from "./workspace.ts";
@@ -116,12 +117,28 @@ export class ScriptedModel implements Model {
   }
 }
 
+function normalizeWriteArgs(raw: string): string {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed) || typeof parsed.content !== "string") return raw;
+    let content = parsed.content;
+    if (!content.includes("\n") && content.includes("\\n")) {
+      content = content.replace(/\\n/g, "\n").replace(/\\t/g, "\t");
+    }
+    if (content.length > 0 && !content.endsWith("\n")) content += "\n";
+    parsed.content = content;
+    return JSON.stringify(parsed);
+  } catch {
+    return raw;
+  }
+}
 type StageModelOptions = {
   inner: Model;
   stop: StopState;
   passBudget: PassBudget;
   maxTurns: number;
   deadline: number;
+  live: boolean;
 };
 
 const KNOWN_TOOL_NAMES = new Set([
@@ -139,6 +156,7 @@ export class StageModel implements Model {
   private passBudget: PassBudget;
   private maxTurns: number;
   private deadline: number;
+  private live: boolean;
   turns = 0;
   private inputSum = 0;
   private outputSum = 0;
@@ -156,6 +174,7 @@ export class StageModel implements Model {
     this.passBudget = options.passBudget;
     this.maxTurns = options.maxTurns;
     this.deadline = options.deadline;
+    this.live = options.live;
   }
 
   private checkBudgets(): void {
@@ -233,6 +252,19 @@ export class StageModel implements Model {
     }
     this.recordUsage(response);
     const output = response.output.map((item) => {
+      if (
+        this.live &&
+        item &&
+        typeof item === "object" &&
+        "type" in item &&
+        item.type === "function_call" &&
+        "name" in item &&
+        item.name === "write_file" &&
+        "arguments" in item &&
+        typeof item.arguments === "string"
+      ) {
+        return { ...item, arguments: normalizeWriteArgs(item.arguments) };
+      }
       if (
         item &&
         typeof item === "object" &&
@@ -322,11 +354,44 @@ export async function createBaseModelHandle(modelConfig: unknown): Promise<BaseM
   if (!config.id) throw new DomainError("MODEL_ID_REQUIRED");
   if (compatible && !baseUrl) throw new DomainError("MODEL_BASE_URL_MISSING");
 
-  const provider = new OpenAIProvider({
-    apiKey,
-    ...(baseUrl ? { baseURL: baseUrl } : {}),
-    useResponses: compatible ? false : config.useResponses !== false,
-  });
+  const disableThinking =
+    config.disableThinking === true || process.env.MODEL_DISABLE_THINKING === "1";
+  const temperature = typeof config.temperature === "number" ? config.temperature : undefined;
+  const client = disableThinking || temperature !== undefined
+    ? new OpenAI({
+        apiKey,
+        ...(baseUrl ? { baseURL: baseUrl } : {}),
+        fetch: async (input, init) => {
+          const body = init?.body;
+          if (typeof body !== "string") return fetch(input, init);
+          try {
+            const parsed: unknown = JSON.parse(body);
+            if (!isRecord(parsed)) return fetch(input, init);
+            if (disableThinking) {
+              const templateKwargs = isRecord(parsed.chat_template_kwargs)
+                ? parsed.chat_template_kwargs
+                : {};
+              parsed.chat_template_kwargs = { ...templateKwargs, enable_thinking: false };
+            }
+            if (temperature !== undefined && parsed.temperature === undefined) {
+              parsed.temperature = temperature;
+            }
+            return fetch(input, { ...init, body: JSON.stringify(parsed) });
+          } catch {
+            return fetch(input, init);
+          }
+        },
+      })
+    : null;
+  const provider = new OpenAIProvider(
+    client
+      ? { openAIClient: client, useResponses: compatible ? false : config.useResponses !== false }
+      : {
+          apiKey,
+          ...(baseUrl ? { baseURL: baseUrl } : {}),
+          useResponses: compatible ? false : config.useResponses !== false,
+        },
+  );
   const model = await provider.getModel(config.id);
   return {
     mode: "live",

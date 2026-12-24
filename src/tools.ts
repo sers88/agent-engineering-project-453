@@ -29,7 +29,8 @@ import { verifyApp } from "./verify.ts";
 export const TOOL_DESCRIPTIONS: Record<string, string> = {
   read_event: "Read the selected incident SDK event.",
   list_files: "List readable application files.",
-  read_file: "Read a line range of an allowed source file.",
+  read_file:
+    "Read an allowed source file. path is relative to the application root from list_files, without a leading slash or /app/ prefix. from is a 1-based first line, to is an inclusive last line; to - from must be at most 79. Defaults: from=1, to=from+79. Example: path=src/search.ts, from=1, to=20.",
   write_file: "Write a complete file in an allowed writable directory.",
   run_checks: "Run application tests and linter in the working copy.",
   verify_app: "Start the application and verify controls and the incident route.",

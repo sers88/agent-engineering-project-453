@@ -455,6 +455,20 @@ export async function commitCandidate(workspace: Workspace, message: string): Pr
   };
 }
 
+export async function formatChangedFiles(
+  workspace: Workspace,
+  timeoutMs = 120000,
+): Promise<{ ok: boolean; output: string }> {
+  const changed = Object.keys(await changedFiles(workspace)).sort();
+  if (changed.length === 0) return { ok: true, output: "" };
+  const result = await runCommand("pnpm", ["exec", "oxfmt", ...changed], {
+    cwd: workspace.root,
+    env: cleanEnv(),
+    timeoutMs,
+  });
+  return { ok: result.code === 0, output: result.output };
+}
+
 export async function runChecks(workspace: Workspace, timeoutMs = 600000): Promise<{ passed: boolean; output: string }> {
   const deps = await ensureDependencies(workspace, timeoutMs);
   if (!deps.ok) {
@@ -462,6 +476,10 @@ export async function runChecks(workspace: Workspace, timeoutMs = 600000): Promi
   }
   const started = Date.now();
   const remaining = () => Math.max(1000, timeoutMs - (Date.now() - started));
+  const format = await formatChangedFiles(workspace, Math.min(remaining(), 120000));
+  if (!format.ok) {
+    return { passed: false, output: capText(format.output || "oxfmt failed", 8000) };
+  }
   const testResult = await runCommand("make", ["test"], {
     cwd: workspace.root,
     env: cleanEnv(),

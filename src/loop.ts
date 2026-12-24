@@ -1,4 +1,4 @@
-﻿import {
+import {
   Agent,
   MaxTurnsExceededError,
   ModelTimeoutError,
@@ -33,10 +33,12 @@ const BASE_SYSTEM = `Ты — инженерный агент разбора и�
   "action": "что сделать",
   "decision": "repair"
 }
-Все refs должны быть идентификаторами свидетельств, которые вернули инструменты. Хотя бы один факт обязан ссылаться на event:<event_id>.
-На этапе расследования нужен хотя бы один прочитанный исходник. decision по умолчанию repair; используй needs_context, только если без дополнительного контекста исправить нельзя.
-Не изменяй существующие тесты, src/telemetry.ts, .git, CI и секреты. Не запускай произвольные команды.
-Пиши код в стиле репозитория, пригодный для oxfmt, и добавляй регрессионный тест в tests/ при исправлении.`;
+Все refs должны быть точными идентификаторами свидетельств, которые вернули инструменты, например event:e1 или source:src/search.ts:1-20:0123456789ab. Копируй source-id целиком из поля evidence результата read_file, не придумывай хеш. Хотя бы один факт обязан ссылаться на event:<event_id>.
+Пути для read_file и write_file всегда относительные от корня приложения, без начального слэша и без /app/. Если в стеке указан /app/src/search.ts, передавай path="src/search.ts". Сначала вызови list_files и выбирай путь из его результата.
+Инструмент read_file: from начинается с 1, to включает последнюю строку, to - from не больше 79. Пример вызова: {"path":"src/search.ts","from":1,"to":20}. Без аргументов читаются первые 80 строк. При ошибке PATH_DENIED убери начальный слэш и /app/. При ошибке LINE_LIMIT используй from=1, to=20. После ошибки инструмента не повторяй тот же вызов.
+На этапе расследования нужен хотя бы один успешный вызов read_file до финального отчёта. Прочитай каждый in_app-файл из стека события (путь /app/X соответствует относительному X) и сравни, что вызывающий код передаёт вызываемому. decision по умолчанию repair; используй needs_context, только если без дополнительного контекста исправить нельзя.
+На этапе исправления сначала прочитай все in_app-файлы из стека и существующий tests/application.test.ts, чтобы понять причину и стиль тестов. Никогда не перезаписывай существующие тесты, в том числе tests/application.test.ts: создай новый файл с уникальным именем, например tests/regression.test.ts. Помни, что write_file перезаписывает файл целиком, поэтому передавай полное содержимое. Исправляй причину дефекта минимальным изменением: обычно достаточно исправить одно неверное имя параметра или значение. Не меняй корректно работающие функции, не добавляй новые проверки аргументов, throw или исключения, которых не было в коде и событии. Регрессионный тест вызывает функцию с обычным непустым входом, например searchUrl("laptop"), и проверяет результат исправленного поведения; не проверяй пустые аргументы и не ожидай throw. Исправляй тот модуль, который по доказательствам передаёт неверное значение или формирует неверный URL, а не модуль, который корректно сообщает об ошибке. Если исправление не меняет поведение файла, не записывай этот файл. Регрессионный тест обязан быть модульным: импортируй проверяемую функцию из изменённого модуля относительным import вверху файла (из tests/regression.test.ts к public/api.js ведёт путь "../public/api.js") и проверяй возвращённое значение. Не запускай сервер, не используй fetch, http, порты и сеть; в тесте допустимы только пакет vitest и относительные импорты модулей приложения, без несуществующих node:fetch и node:undici. Если функция из public/api.js строит URL, проверь, что возвращённый URL содержит именно тот параметр, который читает серверный код из стека (например q, а не query). Используй API Vitest: expect(значение).toBe(...), expect(значение).toContain(...), expect(() => вызов()).toThrow(...). Не используй require и chai-методы .to.equal или .to.throw. Используй двойные кавычки во всех строках и импортах, включая import { describe, expect, test } from "vitest";. Соблюдай стиль oxfmt; файл, который создаёшь или изменяешь, заканчивай переводом строки. Файлы .js пиши на обычном JavaScript без TypeScript-аннотаций типов. Тест обязан падать на исходном коде до исправления и проходить после исправления. После каждого write_file вызывай run_checks и исправляй все ошибки, включая форматирование и импорты, пока run_checks не вернёт passed:true. Не возвращай итоговый отчёт, пока run_checks не passed:true.
+Не изменяй существующие тесты, src/telemetry.ts, .git, CI и секреты. Не запускай произвольные команды.`;
 
 function buildSystemPrompt(config: Config): string {
   return config.system ? `${config.system}\n\n${BASE_SYSTEM}` : BASE_SYSTEM;
@@ -44,9 +46,9 @@ function buildSystemPrompt(config: Config): string {
 
 function stageInstructions(stage: "investigate" | "repair", config: Config): string {
   if (stage === "investigate") {
-    return `${buildSystemPrompt(config)}\n\nСейчас этап INVESTIGATE. Доступны только read_event, list_files и read_file. Изучи событие и исходники, затем верни отчёт JSON.`;
+    return `${buildSystemPrompt(config)}\n\nСейчас этап INVESTIGATE. Доступны только read_event, list_files и read_file. Обязательный порядок: 1) read_event; 2) list_files; 3) read_file с относительным путём из list_files (например src/search.ts или public/api.js, без /app/); 4) итоговый отчёт JSON со ссылками на точные id из event и source. Не возвращай отчёт, пока не получил успешный ответ read_file с evidence.`;
   }
-  return `${buildSystemPrompt(config)}\n\nСейчас этап REPAIR. Доступны read_event, list_files, read_file, write_file, run_checks и verify_app. Прочитай нужные исходники, внеси минимальное исправление через write_file и добавь регрессионный тест в tests/*.test.ts. После изменений вызови run_checks; при необходимости исправь ошибки. Затем верни итоговый отчёт JSON. Для отчёта исправления можно ссылаться на свидетельства расследования и этапа исправления.`;
+  return `${buildSystemPrompt(config)}\n\nСейчас этап REPAIR. Доступны read_event, list_files, read_file, write_file, run_checks и verify_app. ВАЖНО: не возвращай итоговый JSON-отчёт, пока не выполнишь правки и проверки. Обязательный порядок действий: 1) прочитай все in_app-файлы из стека события (например src/search.ts и public/api.js) и tests/application.test.ts; 2) вызови write_file и внеси минимальное исправление реальной причины; 3) вызови write_file и создай НОВЫЙ файл регрессионного теста tests/regression.test.ts (или другое новое имя) с импортами из "vitest"; существующий tests/application.test.ts не изменяй; тест должен падать на исходном коде и проходить после исправления; 4) вызови run_checks; если passed:false, исправляй ошибки и снова вызывай run_checks, пока passed не станет true; 5) только после успешного run_checks верни итоговый отчёт JSON. Если вернуть отчёт раньше, работа не будет принята. Для отчёта исправления можно ссылаться на свидетельства расследования и этапа исправления.`;
 }
 
 function initialPrompt(options: {
@@ -61,9 +63,13 @@ function initialPrompt(options: {
   lines.push(`incidentKey: ${options.incidentKey}`);
   lines.push(`Событие: ${JSON.stringify(options.event)}`);
   if (options.stage === "investigate") {
-    lines.push("Вызови read_event и прочитай релевантные исходники, затем верни JSON-отчёт.");
+    lines.push(
+      "Вызови read_event, затем list_files, затем read_file для каждого in_app-файла из стека с относительным путём из list_files (без /app/), затем верни JSON-отчёт с точными id свидетельств.",
+    );
   } else {
-    lines.push("Исправь дефект, добавь регрессионный тест, проверь run_checks и верни JSON-отчёт.");
+    lines.push(
+      "Прочитай все in_app-файлы из стека и tests/application.test.ts. Затем ОБЯЗАТЕЛЬНО вызови write_file для исправления причины дефекта и write_file для НОВОГО файла tests/regression.test.ts с импортами из vitest (существующий tests/application.test.ts не изменяй). Правка минимальная: не добавляй новых проверок аргументов или throw, а регрессионный тест проверяй на обычном непустом входе и сравнивай возвращённый URL или значение с ожидаемым. После этого вызови run_checks и добейся passed:true. Не возвращай JSON-отчёт до выполнения write_file и успешного run_checks. Пути для read_file и write_file относительные, без /app/.",
+    );
     if (options.externalEvidence.length > 0) {
       lines.push(
         "Доступные свидетельства расследования: " +
@@ -198,6 +204,7 @@ export async function runStage(options: {
     passBudget,
     maxTurns: config.maxTurns,
     deadline,
+    live: baseModel.mode === "live",
   });
   const timer = setTimeout(() => {
     stop.timeHit = true;
@@ -330,6 +337,30 @@ export async function runStage(options: {
 
       let parsed: unknown = extractJsonValue(text);
       if (parsed === undefined) parsed = text;
+      if (stage === "repair" && baseModel.mode === "live") {
+        let lastWrite = -1;
+        let lastCheck = -1;
+        let lastCheckPassed = false;
+        runtime.trace.forEach((entry, index) => {
+          const resultRecord = (isRecord(entry.result) ? entry.result : {}) as Record<string, unknown>;
+          if (resultRecord.ok !== true) return;
+          if (entry.name === "write_file") lastWrite = index;
+          if (entry.name === "run_checks") {
+            lastCheck = index;
+            const data = (isRecord(resultRecord.data) ? resultRecord.data : {}) as Record<string, unknown>;
+            lastCheckPassed = data.passed === true;
+          }
+        });
+        if (lastWrite >= 0 && (lastCheck < lastWrite || !lastCheckPassed)) {
+          historyInput = [
+            ...(result.history as unknown[]),
+            user(
+              "Отчёт отклонён: изменения ещё не проверены. Вызови run_checks и добейся passed:true после последнего write_file, затем верни итоговый JSON-отчёт.",
+            ),
+          ];
+          continue;
+        }
+      }
       const evidenceForValidation = [...externalEvidence, ...runtime.evidence];
       const evidenceIds = new Set(evidenceForValidation.map((item) => item.id));
       const validation = validateReport(parsed, {
@@ -346,12 +377,20 @@ export async function runStage(options: {
       }
       validationErrors.push(validation.code);
       const available = [...evidenceIds];
-      historyInput = [
-        ...(result.history as unknown[]),
-        user(
-          `Отчёт отклонён: ${validation.code}. Доступные id свидетельств: ${JSON.stringify(available)}. Исправь итоговый отчёт JSON и верни его без вызова инструментов.`,
-        ),
-      ];
+      let feedback: string;
+      if (validation.code === "SOURCE_EVIDENCE_REQUIRED") {
+        feedback =
+          "Отчёт отклонён: SOURCE_EVIDENCE_REQUIRED. Ты ещё не прочитал ни одного исходника, поэтому отчёт принять нельзя. Не возвращай JSON-отчёт сейчас. Вызови read_file с относительным путём из результата list_files, например {\"path\":\"src/search.ts\",\"from\":1,\"to\":20}. Путь не должен начинаться с /app/ или со слэша. После успешного read_file используй точный id из его поля evidence.";
+      } else if (validation.code === "EVENT_EVIDENCE_REQUIRED") {
+        feedback =
+          "Отчёт отклонён: EVENT_EVIDENCE_REQUIRED. Вызови read_event и добавь в хотя бы один факт точный id event:<event_id> из результата.";
+      } else if (validation.code === "UNKNOWN_EVIDENCE") {
+        feedback = `Отчёт отклонён: UNKNOWN_EVIDENCE. Используй только точные id из списка: ${JSON.stringify(available)}. Не придумывай новые id. Верни исправленный JSON-отчёт.`;
+      } else {
+        feedback =
+          "Отчёт отклонён: INVALID_REPORT. Верни один JSON-объект с полями incidentKey, title, facts, hypotheses, questions, action, decision без пояснений вокруг.";
+      }
+      historyInput = [...(result.history as unknown[]), user(feedback)];
     }
   } catch (error) {
     if (stop.timeHit) stopCode = "TIME_BUDGET";

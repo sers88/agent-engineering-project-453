@@ -74,6 +74,8 @@ export type ModelConfig = {
   replies?: ModelReply[];
   baseUrl?: string;
   baseURL?: string;
+  disableThinking?: boolean;
+  temperature?: number;
   [key: string]: unknown;
 };
 
