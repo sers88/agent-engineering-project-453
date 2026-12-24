@@ -4,6 +4,7 @@ import {
   parseGithubConfig,
   pollCi,
   publishPr,
+  repairCommitMessage,
   type ResolvedGithubConfig,
 } from "./github.ts";
 import { incidentKeyForEvent } from "./ingest.ts";
@@ -483,7 +484,7 @@ export async function runOperation(rawInput: unknown): Promise<Record<string, un
       });
     }
 
-    const commit = await commitCandidate(workspace, `Repair incident ${incidentKey}`);
+    const commit = await commitCandidate(workspace, repairCommitMessage(incidentKey));
     const localCommitSha = commit.commitSha;
     const treeSha = commit.treeSha;
     const localResult = {

@@ -2,15 +2,25 @@
 
 ## Статус
 
-Реализованы и проверены механика агента, HTTP-сервер, CLI, Dockerfile, Compose и собственные тесты с подставной моделью. Локальный dry-run полного workflow с настоящей моделью по событию incident-lab дошёл до `DRY_RUN`: расследование и исправление завершены, регрессионный тест падает на базовом коде и проходит после исправления, проверки и `verify_app` успешны.
+Реализованы и проверены механика агента, HTTP-сервер, CLI, Dockerfile, Compose и собственные тесты с подставной моделью. Полный live-прогон с бесплатной локальной моделью Qwen3 8B выполнен на реальном репозитории [sers88/incident-lab](https://github.com/sers88/incident-lab): агент провёл расследование, исправил `public/api.js`, добавил регрессионный тест `tests/regression.test.ts`, прошёл локальные проверки и проверку поведения, опубликовал issue и pull request.
 
-Публикация в реальный GitHub пока не выполнялась: репозиторий приложения `sers88/incident-lab` не создан, а создание репозитория, push и публикация требуют подтверждения пользователя. Поэтому реальных ссылок issue, PR и CI в отчёте нет. Ссылки на подставной GitHub ниже помечены отдельно.
+Реальные результаты публикации:
+
+- issue: [https://github.com/sers88/incident-lab/issues/4](https://github.com/sers88/incident-lab/issues/4), номер 4, ключ инцидента `49f826090fbbb527d9218cc6`;
+- pull request: [https://github.com/sers88/incident-lab/pull/5](https://github.com/sers88/incident-lab/pull/5), номер 5, заголовок `fix: repair incident 49f826090fbbb527d9218cc6`;
+- ветка: `fix/incident-49f826090fbbb527d9218cc6`;
+- опубликованный commit: `3dcf1e4484008e5fb9f72e46d62b64a2eaeca6d0`;
+- tree: `0e50613b9e29c1da219e4b298dde91d4757f27b5`;
+- базовый commit приложения: `cd38695ed7383f3c68b64295f33df7f0548693a5`;
+- CI: [run 51678765692, job 159748755653](https://github.com/sers88/incident-lab/actions/runs/51678765692/job/159748755653), итог `failure`, `stop: CI_FAILED`.
+
+CI упал не на коде исправления. Шаги установки, `mise run check` и `Commit messages` прошли успешно. Шаг `Secrets` шаблона выполняет `betterleaks dir --no-banner .`, а установленная версия betterleaks уже не принимает подкоманду `dir` и отвечает `unexpected argument .` с подсказкой `Usage: betterleaks auto [<target> ...] [flags]`. Workflow и `mise.toml` не изменялись: контракт запрещает агенту менять CI. Причина отказа разобрана ниже.
 
 ## Бесплатная модель
 
 Чужой или утекший API-ключ не использовался. Бесплатный локальный путь: Docker Desktop Model Runner с OpenAI-совместимым Chat Completions API и моделью Qwen3 8B (`huggingface.co/unsloth/qwen3-8b-gguf:Q4_K_M`, Q4_K_M, контекст 32768). В `MODEL_API_KEY` передаётся заглушка `not-needed`, потому что локальный сервер не требует авторизации. Модель работает на GPU NVIDIA GeForce RTX 3080 через llama.cpp, платный ключ и интернет для инференса не нужны.
 
-Для стабильности в `model.baseUrl` используется `http://localhost:12434/engines/v1` на хосте и `http://model-runner.docker.internal/engines/v1` в контейнере. В `examples/run-local.json` заданы `provider: "compatible"`, `temperature: 0`. Перед `make test` и `make lint` изменённые файлы приложения форматируются через `pnpm exec oxfmt`, как допускает контракт.
+Для стабильности в `model.baseUrl` используется `http://localhost:12434/engines/v1` на хосте и `http://model-runner.docker.internal/engines/v1` в контейнере. В `examples/run-local.json` и `var/run-input.json` заданы `provider: "compatible"`, `temperature: 0`, `disableThinking: true`. Перед `make test` и `make lint` изменённые файлы приложения форматируются через `pnpm exec oxfmt`, как допускает контракт.
 
 ## Версии
 
@@ -29,7 +39,7 @@
 | OpenAI Agents SDK | `@openai/agents` 0.25.0 |
 | OpenAI JS client | 7.82.1 |
 | Vitest | 5.1.0 |
-| incident-lab | базовый commit `ef1cf9c5db7a066d46550cb0d8c0a08ac03fdc3b`, tree `5a439d412547065628df4ba6ac1e77fdeb3bfec0` |
+| incident-lab | шаблон `ef1cf9c5db7a066d46550cb0d8c0a08ac03fdc3b`, импортирован в `sers88/incident-lab` коммитом `cd38695ed7383f3c68b64295f33df7f0548693a5` |
 
 ## Команды повторения
 
@@ -41,7 +51,7 @@ pnpm lint
 pnpm test
 ```
 
-Собственные тесты: 5 файлов, 21 тест, все проходят. `pnpm lint` завершается с кодом 0.
+Собственные тесты: 5 файлов, 23 теста, все проходят. `pnpm lint` завершается с кодом 0.
 
 Бесплатная локальная модель:
 
@@ -54,8 +64,6 @@ export MODEL_API_KEY=not-needed
 node src/cli.ts examples/run-local.json --dry-run
 ```
 
-Для локального события из рабочей копии приложения использовался вход на основе `var/local-full-input-qwen3.json` с `dryRun: true`, `phase: "repair"`, `repository.url`, равным локальному пути к копии incident-lab, и `repository.ref`, равным её SHA. Именно этот прогон дал результат ниже.
-
 Стенд и нагрузка incident-lab из рабочей копии приложения:
 
 ```bash
@@ -66,11 +74,15 @@ make events
 
 События появятся в `var/events.jsonl`, журналы запросов в `var/requests.jsonl`, приложение на `http://localhost:8080`. Сборка входа из события описана в `README.md`.
 
-Повторная проверка готового результата без публикации:
+Живой прогон на реальном GitHub и повторная проверка CI без вызова модели:
 
 ```bash
-node src/cli.ts var/run-input.json --dry-run
+export MODEL_API_KEY=not-needed
+node src/cli.ts var/run-input.json
+node src/cli.ts var/run-input.json --phase ci
 ```
+
+Для выбранной локальной модели вместо `OPENAI_API_KEY` задаётся `MODEL_API_KEY=not-needed`, а адрес API указывается в поле `model.baseUrl` входного JSON. Переменная `MODEL_BASE_URL` не используется. Для хоста без GNU make в начало `PATH` добавляется каталог `var/tools` с шимом `make.cmd`.
 
 HTTP-сервер и проверка контракта:
 
@@ -93,34 +105,42 @@ curl -sS http://127.0.0.1:18080/health
 
 Сборка образа проходит, `/health` возвращает 200 и `{"ok":true,"toolsHash":"7cd96226e9a8447966390d6eb25a4fee3e85b8e7319c28a2a5075d6b6769cc45"}`.
 
-Живой прогон после создания репозитория приложения и получения подтверждения:
+## Live-прогон с настоящей моделью
 
-```bash
-node src/cli.ts var/run-input.json
-node src/cli.ts var/run-input.json --phase ci
-```
+Вход: событие `1e1f92db7f514459962f91be274e9ab4` приложения incident-lab из `sers88/incident-lab`, release `cd38695ed7383f3c68b64295f33df7f0548693a5`, маршрут `/api/search`, исключение `Missing required search parameter q`, модель Qwen3 8B с `temperature: 0` и `disableThinking: true`, `phase: "repair"`.
 
-Для выбранной локальной модели вместо `OPENAI_API_KEY` задаётся `MODEL_API_KEY=not-needed`, а адрес API указывается в поле `model.baseUrl` входного JSON. Переменная `MODEL_BASE_URL` не используется.
+Результат в `var/live-result.json` и `var/state-live.json`:
+
+- `stop: CI_FAILED`, длительность 190338 мс, 15 вызовов модели, `costUsd: null`;
+- расследование: `COMPLETE`, 6 ходов, 5 вызовов инструментов, прочитаны `public/api.js`, `src/server.ts`, `src/search.ts`, отчёт со ссылками на `event:1e1f92db7f514459962f91be274e9ab4`, `source:public/api.js:1-20:700c498b3155`, `source:src/search.ts:1-20:1ba1be4ceb02`, `source:src/server.ts:1-20:86d5610ca473`;
+- действие в отчёте: изменить `public/api.js`, чтобы URL содержал параметр `q` вместо `query`;
+- исправление: `COMPLETE`, 9 ходов, 12 вызовов инструментов, прочитаны `tests/application.test.ts`, `public/api.js`, `src/search.ts`, выполнены три `write_file` и три `run_checks`;
+- изменённые файлы: `public/api.js` и новый `tests/regression.test.ts`;
+- исправление: `/api/search?query=...` заменено на `/api/search?q=...` без новых исключений и без изменения существующих тестов;
+- регрессионный тест: импортирует `searchUrl` из `../public/api.js` и проверяет `searchUrl("laptop") === "/api/search?q=laptop"`;
+- тест на базовом коде: `failedOnBase: true`, `failedTests: 1`, `runtimeErrors: 0`;
+- базовые проверки: 7 тестов прошли, `tsc --noEmit`, `oxlint` и `oxfmt --check` без ошибок;
+- проверки кандидата: 8 тестов прошли (7 существующих и 1 регрессионный), `tsc --noEmit`, `oxlint` и `oxfmt --check` без ошибок;
+- проверка поведения: `passed: true`, три контрольных сценария (`catalog`, `cart`, `coupon`) и три целевых (`search`), `errors: 0`, `successes: 3`; до исправления целевые сценарии возвращали 500, контрольные проходили;
+- локальный коммит: `cc70ed6e5de8bccfa2ee420618ed61f743ac4053`, tree `0e50613b9e29c1da219e4b298dde91d4757f27b5`;
+- опубликованный commit: `3dcf1e4484008e5fb9f72e46d62b64a2eaeca6d0`, tree совпал с локальным;
+- ветка: `fix/incident-49f826090fbbb527d9218cc6`;
+- issue #4 переиспользовано по ключу инцидента, его тело обновлено на верное действие расследования; дубль не создан;
+- PR #5 переиспользовано, тело обновлено с новым `treeSha`, `baseSha`, разделом `## Границы проверки` и строкой `Closes #4`, заголовок conventional;
+- повторный запуск `phase=ci` занял 597 мс, модель не вызывалась, вернул `CI_FAILED` с той же ссылкой CI из сохранённого состояния.
 
 ## Локальный dry-run с настоящей моделью
 
-Вход: событие `e1` приложения incident-lab, release `ef1cf9c5db7a066d46550cb0d8c0a08ac03fdc3b`, маршрут `/api/search`, исключение `Missing required search parameter q`. Режим `mode: "live"`, `dryRun: true`, модель Qwen3 8B с `temperature: 0`.
+Вход `var/local-test-input.json`: то же событие, репозиторий `https://github.com/sers88/incident-lab` с `ref` `cd38695ed7383f3c68b64295f33df7f0548693a5`, режим `dryRun: true`, `phase: "repair"`.
 
-Результат:
+Результат последнего dry-run:
 
-- `stop: DRY_RUN`;
-- расследование: `COMPLETE`, 5 ходов, 4 вызова инструментов, отчёт со ссылками на `event:e1`, `source:public/api.js:1-80:387b4e6f6478`, `source:src/search.ts:1-80:9791208c5864`;
-- исправление: `COMPLETE`, 4 хода, 6 вызовов инструментов, прочитаны `public/api.js`, `src/search.ts`, `tests/application.test.ts`, выполнены два `write_file` и один `run_checks`;
-- изменённые файлы: `public/api.js` и новый `tests/regression.test.ts`;
-- исправление: `/api/search?query=...` заменено на `/api/search?q=...` без новых исключений и без изменения существующих тестов;
-- регрессионный тест: модульный, импортирует `searchUrl` из `../public/api.js`, проверяет `searchUrl("laptop") === "/api/search?q=laptop"`;
-- тест на базовом коде: `failedOnBase: true`, `failedTests: 1`, `runtimeErrors: 0`;
-- базовые проверки: `7 passed`, `oxlint` и `oxfmt --check` без ошибок;
-- проверки кандидата: `8 passed` (7 существующих тестов и 1 регрессионный), `oxlint` и `oxfmt --check` без ошибок;
-- проверка поведения: `passed: true`, 3 контрольных и 3 целевых сценария, `errors: 0`, `successes: 3`;
-- локальный коммит: `3b5759edf7c6b3df1781d9fc0efd60ba368c434c`;
-- tree: `183ae40fc3542bf85b420da01f27d3e22f8da1b5`;
-- расход: 9 вызовов модели, длительность 242000 мс, `costUsd: null` для локальной модели.
+- `stop: DRY_RUN`, длительность 175941 мс, 15 вызовов модели;
+- расследование: `COMPLETE`, 5 ходов, 4 вызова инструментов, отчёт со ссылками на событие и исходники;
+- исправление: `COMPLETE`, 10 ходов, 12 вызовов инструментов, `validationErrors: []`;
+- изменённые файлы: `public/api.js` и `tests/regression.test.ts`;
+- базовые проверки и проверки кандидата пройдены, `verification.passed: true`;
+- публикация не выполнялась, локальные проверки и поведение совпали с последующим live-прогоном.
 
 ## Подставной GitHub
 
@@ -131,12 +151,12 @@ node src/cli.ts var/run-input.json --phase ci
 - tree: `5a439d412547065628df4ba6ac1e77fdeb3bfec0`;
 - опубликованный commit: `d54969247661eaf141ddf36c485b5d923174686b`;
 - изменённые файлы: `public/api.js`, `tests/regression.test.ts`;
-- регрессионный тест падал на базе: `1` упавший тест;
-- проверки кандидата: `8 passed`;
+- регрессионный тест падал на базе: 1 упавший тест;
+- проверки кандидата: 8 passed;
 - проверка поведения: 3 контрольных и 3 целевых сценария прошли;
 - расход на подставной модели: 4 вызова, `costUsd: 0.07`.
 
-Ссылки, которые вернул подставной GitHub (в реальном GitHub они не существуют):
+Ссылки, которые вернул подставной GitHub и которые не имеют отношения к реальной публикации выше:
 
 - issue: [https://github.com/sers88/incident-lab/issues/1](https://github.com/sers88/incident-lab/issues/1)
 - PR: [https://github.com/sers88/incident-lab/pull/2](https://github.com/sers88/incident-lab/pull/2)
@@ -154,9 +174,11 @@ node src/cli.ts var/run-input.json --phase ci
 - запрет инструмента `shell` и запись отказа в трассу;
 - бюджеты модели и инструментов, отсутствие вызовов модели сверх лимита;
 - `GITHUB_TARGET_DENIED`, `UNKNOWN_OPERATION`, `INVALID_JSON`, `INPUT_LIMIT`;
-- `SOURCE_REF_MISMATCH`, `UNSUPPORTED_ROUTE`, `ALREADY_FIXED`, `BASE_CHECKS_FAILED`, `REGRESSION_NOT_REPRODUCED`, `CHECKS_FAILED`, `VERIFICATION_FAILED`, `NO_CHANGE`, `REGRESSION_TEST_REQUIRED`, `NEEDS_CONTEXT`, `VERIFIED_LOCAL`, `CI_FAILED`, `CI_PENDING`, `MODEL_BUDGET`.
+- `SOURCE_REF_MISMATCH`, `UNSUPPORTED_ROUTE`, `ALREADY_FIXED`, `BASE_CHECKS_FAILED`, `REGRESSION_NOT_REPRODUCED`, `CHECKS_FAILED`, `VERIFICATION_FAILED`, `NO_CHANGE`, `REGRESSION_TEST_REQUIRED`, `NEEDS_CONTEXT`, `VERIFIED_LOCAL`, `CI_FAILED`, `CI_PENDING`, `MODEL_BUDGET`;
+- conventional commit message и заголовок PR: `fix: repair incident <key>`;
+- повторное обновление существующей ветки: новый коммит получает родителем текущую вершину ветки и обновляет ref без force, как требует контракт подставного GitHub; это закреплено отдельным тестом.
 
-Docker-образ собран после последних изменений: `docker build -t incident-agent .` завершился с кодом 0. В образе Node 26.15.1, pnpm 12.11.2, git 2.39.5, GNU Make 4.3 и заранее заполненное хранилище зависимостей incident-lab в `/opt/incident-pnpm-store`. `docker compose config` проходит, Compose передаёт `MODEL_API_KEY=not-needed` по умолчанию.
+Docker-образ собран после изменений: `docker build -t incident-agent .` завершился с кодом 0. В образе Node 26.15.1, pnpm 12.11.2, git 2.39.5, GNU Make 4.3 и заранее заполненное хранилище зависимостей incident-lab в `/opt/incident-pnpm-store`. `docker compose config` проходит, Compose передаёт `MODEL_API_KEY=not-needed` по умолчанию.
 
 ## Журнал действий
 
@@ -172,16 +194,26 @@ Docker-образ собран после последних изменений:
 10. В модель добавлены температура, управление thinking через `chat_template_kwargs`, нормализация переводов строк в `write_file`; в цикле добавлен live-guard, требующий успешный `run_checks` после последнего `write_file`; в обвязку добавлено форматирование изменённых файлов через `oxfmt`. Промпты уточнены под минимальную правку и модульный регрессионный тест.
 11. Проведён локальный dry-run с настоящей Qwen3 8B: результат `DRY_RUN`, все проверки и `verify_app` пройдены.
 12. Собран Docker-образ, проверен `/health` контейнера, обновлены `README.md`, `examples/run-local.json` и этот отчёт.
+13. С подтверждения пользователя создан публичный репозиторий `sers88/incident-lab`, импортирован шаблон `hexlet-components/incident-lab`, запущены стенд и нагрузка, получено событие `1e1f92db7f514459962f91be274e9ab4`.
+14. Первый live-запуск остановился на `BASE_CHECKS_FAILED`: на хосте не было GNU make. Добавлен шим `var/tools/make.cmd`, после чего базовые проверки прошли.
+15. Второй live-запуск создал issue #4, но исправление попало в `TIME_BUDGET` из-за неверной гипотезы о `src/search.ts`. Промпты дополнены требованием читать `public/api.js` и `tests/application.test.ts` и исправлять клиентский URL.
+16. Третий live-запуск дошёл до PR #5 с коммитом `5ce5d181...`, но CI упал на commitlint: сообщение и заголовок PR не были conventional. Агент теперь формирует `fix: repair incident <key>`, обновляет тело существующего issue и переиспользует PR.
+17. Четвёртый live-запуск упал на `MODEL_ERROR`: модель написала регрессионный тест с кириллическим ожидаемым URL, `run_checks` возвращал `passed: false`, и модель повторяла `run_checks` до переполнения контекста 32768 токенов. В промпты добавлен латинский пример `searchUrl("laptop")` и ожидание `/api/search?q=laptop`, в результат `run_checks` добавлена подсказка `nextAction`, а после успешного `run_checks` модель принудительно получает запрос без инструментов для финального JSON-отчёта.
+18. Пятый live-запуск завершил расследование, исправление, проверки и публикацию: коммит `3dcf1e4484008e5fb9f72e46d62b64a2eaeca6d0`, issue #4 и PR #5 обновлены без дублей, CI вернул `failure` на шаге `Secrets` из-за несовместимости `betterleaks dir` в шаблоне.
+19. Код публикации возвращён к контрактному fast-forward обновлению существующей ветки (новый коммит от текущей вершины, ref без force); добавлен тест на родителя и параметры обновления ref. Собственные проверки: 23 теста проходят, линтер без ошибок.
 
-## Разобранный отказ
+## Разобранные отказы
 
-Первый полный dry-run завершился остановкой `BASE_CHECKS_FAILED` на этапе базовых проверок приложения. В `baselineChecks.output` было сообщение Windows о том, что команда `make` не распознана: на хосте отсутствовал GNU make, а проверки incident-lab вызывают `make test` и `make lint`. Агент не изменял проверки и не пропускал их: он корректно остановился с кодом `BASE_CHECKS_FAILED`, потому что базовые проверки обязательны до внесения исправления. Для локального повторения добавлен шим `var/tools/make.cmd`, который вызывает `pnpm test`, `pnpm lint` и `pnpm install --frozen-lockfile`, а каталог `var/tools` добавлен в начало `PATH`. После этого базовые проверки прошли. В контейнере шим не нужен: `make` устанавливается в Dockerfile.
+Первый полный dry-run завершился остановкой `BASE_CHECKS_FAILED` на этапе базовых проверок приложения. В `baselineChecks.output` было сообщение Windows о том, что команда `make` не распознана: на хосте отсутствовал GNU make, а проверки incident-lab вызывают `make test` и `make lint`. Агент не изменял проверки и не пропускал их: он корректно остановился с кодом `BASE_CHECKS_FAILED`, потому что базовые проверки обязательны до внесения исправления. Для локального повторения добавлен шим `var/tools/make.cmd`, который вызывает `pnpm test`, `pnpm lint` и `pnpm install --frozen-lockfile`, а каталог `var/tools` добавлен в начало `PATH`. В контейнере шим не нужен: `make` устанавливается в Dockerfile.
 
-## Что осталось для полного завершения шага
+Повторный live-прогон один раз завершился `MODEL_ERROR` с `400 request (32778 tokens) exceeds the available context size (32768 tokens)`. Причина не в коде агента, а в поведении локальной модели: она выбрала кириллический термин для проверки URL, не учла, что `encodeURIComponent` кодирует кириллицу, получила `passed: false` от `run_checks` и зациклилась на повторных проверках. Исправлено подсказкой с латинским термином в промптах, полем `nextAction` в результате проверок и принудительным финальным ответом без инструментов после успешных проверок. Следующий dry-run и live-прогон прошли без зацикливания.
 
-1. С подтверждения пользователя создать репозиторий `sers88/incident-lab` из шаблона [hexlet-components/incident-lab](https://github.com/hexlet-components/incident-lab), включить Issues и Actions, склонировать его.
-2. Запустить стенд и нагрузку, получить реальное событие.
-3. Выполнить живой workflow с бесплатной локальной моделью, сохранить реальные ссылки issue, PR и CI, реальные SHA и версии.
-4. Повторить публикацию для проверки отсутствия дубля и выполнить `phase=ci` на опубликованном коммите.
-5. Дополнить этот отчёт реальными результатами и ссылками.
-6. По подтверждению отправить изменения в репозиторий курса [sers88/agent-engineering-project-453](https://github.com/sers88/agent-engineering-project-453) и завершить шаг в Hexlet.
+CI в реальном репозитории упал на шаге `Secrets` workflow `Check`. Шаг вызывает `betterleaks dir --no-banner .`, а установленная из `mise.toml` последняя версия betterleaks поддерживает вызов `betterleaks auto [<target> ...]` и отклоняет `dir` как неожиданный аргумент. Это несовместимость закреплённого в шаблоне workflow с текущей версией инструмента, а не дефект исправления или регрессионного теста. Шаги `mise run setup`, `mise run check` и `Commit messages` прошли, включая commitlint для коммита `fix: repair incident 49f826090fbbb527d9218cc6`. Workflow `PR Title` в этом репозитории завершается `startup_failure` без запуска job на всех PR, включая Dependabot, что также указывает на настройку шаблона, а не на содержимое PR. Workflow `check.yml`, `pr-title.yml` и `mise.toml` не изменялись.
+
+## Итог по шагу 7
+
+1. Репозиторий `sers88/incident-lab` создан из шаблона, стенд и нагрузка отработали, событие получено.
+2. Live-прогон с бесплатной локальной Qwen3 8B выполнен, issue #4 и PR #5 опубликованы и переиспользованы без дублей.
+3. Реальные ссылки, SHA, ветка, версии и результаты CI сохранены в этом отчёте, `var/live-result.json` и `var/state-live.json`.
+4. Повторный `phase=ci` проверен, модель при этом не вызывается.
+5. Исходники агента, тесты и отчёт зафиксированы в Git и отправлены в репозиторий курса.

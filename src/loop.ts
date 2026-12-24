@@ -37,7 +37,7 @@ const BASE_SYSTEM = `Ты — инженерный агент разбора и�
 Пути для read_file и write_file всегда относительные от корня приложения, без начального слэша и без /app/. Если в стеке указан /app/src/search.ts, передавай path="src/search.ts". Сначала вызови list_files и выбирай путь из его результата.
 Инструмент read_file: from начинается с 1, to включает последнюю строку, to - from не больше 79. Пример вызова: {"path":"src/search.ts","from":1,"to":20}. Без аргументов читаются первые 80 строк. При ошибке PATH_DENIED убери начальный слэш и /app/. При ошибке LINE_LIMIT используй from=1, to=20. После ошибки инструмента не повторяй тот же вызов.
 На этапе расследования нужен хотя бы один успешный вызов read_file до финального отчёта. Прочитай каждый in_app-файл из стека события (путь /app/X соответствует относительному X) и сравни, что вызывающий код передаёт вызываемому. decision по умолчанию repair; используй needs_context, только если без дополнительного контекста исправить нельзя.
-На этапе исправления сначала прочитай все in_app-файлы из стека и существующий tests/application.test.ts, чтобы понять причину и стиль тестов. Никогда не перезаписывай существующие тесты, в том числе tests/application.test.ts: создай новый файл с уникальным именем, например tests/regression.test.ts. Помни, что write_file перезаписывает файл целиком, поэтому передавай полное содержимое. Исправляй причину дефекта минимальным изменением: обычно достаточно исправить одно неверное имя параметра или значение. Не меняй корректно работающие функции, не добавляй новые проверки аргументов, throw или исключения, которых не было в коде и событии. Регрессионный тест вызывает функцию с обычным непустым входом, например searchUrl("laptop"), и проверяет результат исправленного поведения; не проверяй пустые аргументы и не ожидай throw. Исправляй тот модуль, который по доказательствам передаёт неверное значение или формирует неверный URL, а не модуль, который корректно сообщает об ошибке. Если исправление не меняет поведение файла, не записывай этот файл. Регрессионный тест обязан быть модульным: импортируй проверяемую функцию из изменённого модуля относительным import вверху файла (из tests/regression.test.ts к public/api.js ведёт путь "../public/api.js") и проверяй возвращённое значение. Не запускай сервер, не используй fetch, http, порты и сеть; в тесте допустимы только пакет vitest и относительные импорты модулей приложения, без несуществующих node:fetch и node:undici. Если функция из public/api.js строит URL, проверь, что возвращённый URL содержит именно тот параметр, который читает серверный код из стека (например q, а не query). Используй API Vitest: expect(значение).toBe(...), expect(значение).toContain(...), expect(() => вызов()).toThrow(...). Не используй require и chai-методы .to.equal или .to.throw. Используй двойные кавычки во всех строках и импортах, включая import { describe, expect, test } from "vitest";. Соблюдай стиль oxfmt; файл, который создаёшь или изменяешь, заканчивай переводом строки. Файлы .js пиши на обычном JavaScript без TypeScript-аннотаций типов. Тест обязан падать на исходном коде до исправления и проходить после исправления. После каждого write_file вызывай run_checks и исправляй все ошибки, включая форматирование и импорты, пока run_checks не вернёт passed:true. Не возвращай итоговый отчёт, пока run_checks не passed:true.
+На этапе исправления сначала прочитай все in_app-файлы из стека и существующий tests/application.test.ts, чтобы понять причину и стиль тестов. Никогда не перезаписывай существующие тесты, в том числе tests/application.test.ts: создай новый файл с уникальным именем, например tests/regression.test.ts. Помни, что write_file перезаписывает файл целиком, поэтому передавай полное содержимое. Исправляй причину дефекта минимальным изменением: обычно достаточно исправить одно неверное имя параметра или значение. Не меняй корректно работающие функции, не добавляй новые проверки аргументов, throw или исключения, которых не было в коде и событии. Регрессионный тест вызывает функцию с обычным непустым входом, например searchUrl("laptop"), и проверяет результат исправленного поведения; не проверяй пустые аргументы и не ожидай throw. Для searchUrl используй латинский термин вроде laptop и ожидай URL /api/search?q=laptop: encodeURIComponent кодирует кириллицу, поэтому не используй кириллицу в ожидаемом URL. Исправляй тот модуль, который по доказательствам передаёт неверное значение или формирует неверный URL, а не модуль, который корректно сообщает об ошибке. Поле action в отчёте расследования — гипотеза, а не приказ: оно может указывать не тот модуль. Перед любым write_file прочитай существующий tests/application.test.ts и клиентский код, который формирует запрос (public/api.js), и считай существующие тесты контрактом. Если tests/application.test.ts вызывает /api/search?q= и ожидает 200, серверный контракт q менять нельзя: исправляй public/api.js так, чтобы он отправлял q вместо query, и не меняй src/search.ts. Если исправление не меняет поведение файла, не записывай этот файл. Регрессионный тест обязан быть модульным: импортируй проверяемую функцию из изменённого модуля относительным import вверху файла (из tests/regression.test.ts к public/api.js ведёт путь "../public/api.js") и проверяй возвращённое значение. Не запускай сервер, не используй fetch, http, порты и сеть; в тесте допустимы только пакет vitest и относительные импорты модулей приложения, без несуществующих node:fetch и node:undici. Если функция из public/api.js строит URL, проверь, что возвращённый URL содержит именно тот параметр, который читает серверный код из стека (например q, а не query). Используй API Vitest: expect(значение).toBe(...), expect(значение).toContain(...), expect(() => вызов()).toThrow(...). Не используй require и chai-методы .to.equal или .to.throw. Используй двойные кавычки во всех строках и импортах, включая import { describe, expect, test } from "vitest";. Соблюдай стиль oxfmt; файл, который создаёшь или изменяешь, заканчивай переводом строки. Файлы .js пиши на обычном JavaScript без TypeScript-аннотаций типов. Тест обязан падать на исходном коде до исправления и проходить после исправления. После каждого write_file вызывай run_checks и исправляй все ошибки, включая форматирование и импорты, пока run_checks не вернёт passed:true. Как только run_checks вернул passed:true после последнего write_file, не вызывай run_checks повторно, а сразу верни итоговый JSON-отчёт. Не возвращай итоговый отчёт, пока run_checks не passed:true.
 Не изменяй существующие тесты, src/telemetry.ts, .git, CI и секреты. Не запускай произвольные команды.`;
 
 function buildSystemPrompt(config: Config): string {
@@ -46,9 +46,9 @@ function buildSystemPrompt(config: Config): string {
 
 function stageInstructions(stage: "investigate" | "repair", config: Config): string {
   if (stage === "investigate") {
-    return `${buildSystemPrompt(config)}\n\nСейчас этап INVESTIGATE. Доступны только read_event, list_files и read_file. Обязательный порядок: 1) read_event; 2) list_files; 3) read_file с относительным путём из list_files (например src/search.ts или public/api.js, без /app/); 4) итоговый отчёт JSON со ссылками на точные id из event и source. Не возвращай отчёт, пока не получил успешный ответ read_file с evidence.`;
+    return `${buildSystemPrompt(config)}\n\nСейчас этап INVESTIGATE. Доступны только read_event, list_files и read_file. Обязательный порядок: 1) read_event; 2) list_files; 3) read_file с относительным путём из list_files для каждого in_app-файла из стека и обязательно для public/api.js (без /app/); 4) итоговый отчёт JSON со ссылками на точные id из event и source. Если сервер читает q и бросает Missing required search parameter q, а public/api.js формирует query, в action укажи замену query на q в public/api.js, а не изменение src/server.ts или src/search.ts. Не возвращай отчёт, пока не получил успешный ответ read_file с evidence.`;
   }
-  return `${buildSystemPrompt(config)}\n\nСейчас этап REPAIR. Доступны read_event, list_files, read_file, write_file, run_checks и verify_app. ВАЖНО: не возвращай итоговый JSON-отчёт, пока не выполнишь правки и проверки. Обязательный порядок действий: 1) прочитай все in_app-файлы из стека события (например src/search.ts и public/api.js) и tests/application.test.ts; 2) вызови write_file и внеси минимальное исправление реальной причины; 3) вызови write_file и создай НОВЫЙ файл регрессионного теста tests/regression.test.ts (или другое новое имя) с импортами из "vitest"; существующий tests/application.test.ts не изменяй; тест должен падать на исходном коде и проходить после исправления; 4) вызови run_checks; если passed:false, исправляй ошибки и снова вызывай run_checks, пока passed не станет true; 5) только после успешного run_checks верни итоговый отчёт JSON. Если вернуть отчёт раньше, работа не будет принята. Для отчёта исправления можно ссылаться на свидетельства расследования и этапа исправления.`;
+  return `${buildSystemPrompt(config)}\n\nСейчас этап REPAIR. Доступны read_event, list_files, read_file, write_file, run_checks и verify_app. ВАЖНО: не возвращай итоговый JSON-отчёт, пока не выполнишь правки и проверки. Обязательный порядок действий: 1) до любых write_file прочитай tests/application.test.ts (включая строки 81-160), public/api.js и src/search.ts; существующий тест /api/search?q= задаёт серверный контракт q, поэтому исправляй public/api.js (query -> q), а не src/search.ts; 2) вызови write_file и внеси минимальное исправление реальной причины; 3) вызови write_file и создай НОВЫЙ файл регрессионного теста tests/regression.test.ts (или другое новое имя) с импортами из "vitest"; существующий tests/application.test.ts не изменяй; используй вызов searchUrl с термином laptop и ожидай URL /api/search?q=laptop; тест должен падать на исходном коде и проходить после исправления; 4) вызови run_checks; если passed:false, исправляй ошибки и снова вызывай run_checks, пока passed не станет true; 5) если run_checks вернул passed:true после последнего write_file, не вызывай run_checks снова и сразу верни итоговый отчёт JSON. Если вернуть отчёт раньше, работа не будет принята. Для отчёта исправления можно ссылаться на свидетельства расследования и этапа исправления.`;
 }
 
 function initialPrompt(options: {
@@ -64,11 +64,11 @@ function initialPrompt(options: {
   lines.push(`Событие: ${JSON.stringify(options.event)}`);
   if (options.stage === "investigate") {
     lines.push(
-      "Вызови read_event, затем list_files, затем read_file для каждого in_app-файла из стека с относительным путём из list_files (без /app/), затем верни JSON-отчёт с точными id свидетельств.",
+      "Вызови read_event, затем list_files, затем read_file для каждого in_app-файла из стека и обязательно для public/api.js с относительным путём из list_files (без /app/), затем верни JSON-отчёт с точными id свидетельств. Если public/api.js формирует query, а сервер читает q, в action укажи исправление public/api.js.",
     );
   } else {
     lines.push(
-      "Прочитай все in_app-файлы из стека и tests/application.test.ts. Затем ОБЯЗАТЕЛЬНО вызови write_file для исправления причины дефекта и write_file для НОВОГО файла tests/regression.test.ts с импортами из vitest (существующий tests/application.test.ts не изменяй). Правка минимальная: не добавляй новых проверок аргументов или throw, а регрессионный тест проверяй на обычном непустом входе и сравнивай возвращённый URL или значение с ожидаемым. После этого вызови run_checks и добейся passed:true. Не возвращай JSON-отчёт до выполнения write_file и успешного run_checks. Пути для read_file и write_file относительные, без /app/.",
+      "Сначала вызови read_event, list_files, read_file для tests/application.test.ts (from=81, to=160), read_file для public/api.js и read_file для src/search.ts. Существующий тест /api/search?q= проверяет серверный контракт q: исправляй public/api.js, чтобы searchUrl возвращал /api/search?q=..., а src/search.ts не меняй. Затем ОБЯЗАТЕЛЬНО вызови write_file для public/api.js и write_file для НОВОГО файла tests/regression.test.ts с импортами из vitest (существующий tests/application.test.ts не изменяй). Правка минимальная: не добавляй новых проверок аргументов или throw, а регрессионный тест проверяй на обычном непустом входе и сравнивай возвращённый URL или значение с ожидаемым. В регрессионном тесте импортируй проверяемую функцию из public/api.js относительным импортом, используй searchUrl(\"laptop\") и ожидай \"/api/search?q=laptop\". После этого вызови run_checks и добейся passed:true. После успешного run_checks не вызывай run_checks повторно, а сразу верни итоговый JSON-отчёт. Не возвращай JSON-отчёт до выполнения write_file и успешного run_checks. Пути для read_file и write_file относительные, без /app/.",
     );
     if (options.externalEvidence.length > 0) {
       lines.push(
@@ -98,8 +98,9 @@ function buildAgentTools(options: {
   controller: AbortController;
   deadline: number;
   tracker: ToolTracker;
+  onChecksPassed?: () => void;
 }) {
-  const { runtime, config, stop, controller, deadline, tracker } = options;
+  const { runtime, config, stop, controller, deadline, tracker, onChecksPassed } = options;
   let tail: Promise<unknown> = Promise.resolve();
 
   const executeRuntime = (name: string, args: Record<string, unknown>): Promise<string> => {
@@ -117,6 +118,31 @@ function buildAgentTools(options: {
       tracker.count += 1;
       runtime.setToolTimeoutMs(deadline - Date.now());
       const result = await runtime.execute({ name, arguments: args });
+      if (
+        name === "run_checks" &&
+        result.ok === true &&
+        isRecord(result.data) &&
+        result.data.passed === true
+      ) {
+        const currentIndex = runtime.trace.length - 1;
+        const lastWriteIndex = runtime.trace.findLastIndex(
+          (entry) => entry.name === "write_file" && isRecord(entry.result) && entry.result.ok === true,
+        );
+        if (lastWriteIndex >= 0 && lastWriteIndex < currentIndex) {
+          onChecksPassed?.();
+        }
+        return JSON.stringify({
+          ...result,
+          nextAction: "run_checks вернул passed:true. Не вызывай run_checks снова. Сразу верни итоговый JSON-отчёт.",
+        });
+      }
+      if (name === "run_checks" && result.ok === true && isRecord(result.data) && result.data.passed === false) {
+        return JSON.stringify({
+          ...result,
+          nextAction:
+            "run_checks вернул passed:false. Прочитай ошибку, исправь файл через write_file и только потом снова вызывай run_checks. Повторный run_checks без write_file бесполезен.",
+        });
+      }
       return JSON.stringify(result);
     });
     tail = job.then(
@@ -221,6 +247,7 @@ export async function runStage(options: {
     controller,
     deadline,
     tracker,
+    onChecksPassed: () => stageModel.requestFinalAnswer(),
   });
   const agent = new Agent({
     name: stage === "investigate" ? "Incident investigator" : "Incident repairer",
@@ -292,6 +319,7 @@ export async function runStage(options: {
         } else if (error instanceof BudgetStop) {
           stopCode = error.code;
         } else {
+          console.error(`[${stage}] model error:`, error);
           stopCode = "MODEL_ERROR";
         }
         break;

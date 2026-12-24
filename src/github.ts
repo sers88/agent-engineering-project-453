@@ -20,6 +20,10 @@ export type GithubParseResult =
 const DENIED_REPOSITORY = "hexlet-components/incident-lab";
 const REPOSITORY_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
+export function repairCommitMessage(incidentKey: string): string {
+  return `fix: repair incident ${incidentKey}`;
+}
+
 export function parseGithubConfig(input: unknown): GithubParseResult {
   if (!isRecord(input)) return { ok: false, error: "GITHUB_TARGET_DENIED" };
   const repository = typeof input.repository === "string" ? input.repository.trim() : "";
@@ -177,11 +181,22 @@ export class GithubClient {
     return null;
   }
 
+  async updateIssue(number: number, report: Report, eventId?: string): Promise<void> {
+    const res = await this.request("PATCH", `${repoBase(this.config)}/issues/${number}`, {
+      title: report.title,
+      body: formatIssueBody(report, eventId),
+    });
+    if (!res.ok) return;
+  }
+
   async ensureIssue(report: Report, eventId?: string): Promise<IssueRef> {
     const key = report.incidentKey;
     for (let attempt = 0; attempt < 4; attempt += 1) {
       const existing = await this.findIssueByKey(key);
-      if (existing) return existing;
+      if (existing) {
+        await this.updateIssue(existing.issueNumber, report, eventId);
+        return existing;
+      }
       const res = await this.request("POST", `${repoBase(this.config)}/issues`, {
         title: report.title,
         body: formatIssueBody(report, eventId),
@@ -267,6 +282,12 @@ export class GithubClient {
     return typeof tree.sha === "string" ? tree.sha : null;
   }
 
+  async getCommitMessage(sha: string): Promise<string | null> {
+    const res = await this.request("GET", `${repoBase(this.config)}/git/commits/${sha}`);
+    if (!res.ok || !isRecord(res.data) || typeof res.data.message !== "string") return null;
+    return res.data.message.trim();
+  }
+
   async createBlob(file: TrackedFile): Promise<string> {
     const res = await this.request("POST", `${repoBase(this.config)}/git/blobs`, {
       content: file.content.toString("base64"),
@@ -321,11 +342,11 @@ export class GithubClient {
     throw new DomainError("GITHUB_PUBLISH_FAILED", `create ref ${res.status}: ${res.text.slice(0, 300)}`);
   }
 
-  async updateRef(branch: string, sha: string): Promise<void> {
+  async updateRef(branch: string, sha: string, force = false): Promise<void> {
     const res = await this.request(
       "PATCH",
       `${repoBase(this.config)}/git/refs/heads/${branch}`,
-      { sha, force: false },
+      { sha, force },
     );
     if (!res.ok) {
       throw new DomainError("GITHUB_PUBLISH_FAILED", `update ref ${res.status}: ${res.text.slice(0, 300)}`);
@@ -592,32 +613,26 @@ export async function publishPr(options: {
     );
   }
 
+  const message = repairCommitMessage(incidentKey);
   let publishedCommitSha: string;
   const branchHead = await client.getRef(branch);
   if (branchHead) {
     const existingTree = await client.getCommitTreeSha(branchHead);
-    if (existingTree === localTreeSha) {
+    const existingMessage = await client.getCommitMessage(branchHead);
+    if (existingTree === localTreeSha && existingMessage === message) {
       publishedCommitSha = branchHead;
     } else {
-      const commitSha = await client.createCommit(
-        localTreeSha,
-        [branchHead],
-        `Repair incident ${incidentKey}`,
-      );
+      const commitSha = await client.createCommit(localTreeSha, [branchHead], message);
       await client.updateRef(branch, commitSha);
       publishedCommitSha = commitSha;
     }
   } else {
-    const commitSha = await client.createCommit(
-      localTreeSha,
-      [baseSha],
-      `Repair incident ${incidentKey}`,
-    );
+    const commitSha = await client.createCommit(localTreeSha, [baseSha], message);
     await client.createRef(branch, commitSha);
     publishedCommitSha = commitSha;
   }
 
-  const title = `Исправление инцидента ${incidentKey}`;
+  const title = message;
   const body = formatPrBody({
     report: options.report,
     incidentKey,

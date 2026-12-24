@@ -167,6 +167,7 @@ export class StageModel implements Model {
   private costSum = 0;
   private costSeen = false;
   lastScriptedReportPresent: boolean | null = null;
+  private forceFinal = false;
 
   constructor(options: StageModelOptions) {
     this.inner = options.inner;
@@ -235,14 +236,21 @@ export class StageModel implements Model {
     }
   }
 
+  requestFinalAnswer(): void {
+    this.forceFinal = true;
+  }
+
   async getResponse(request: ModelRequest): Promise<ModelResponse> {
     this.checkBudgets();
     this.turns += 1;
     this.passBudget.modelCalls += 1;
     const filteredRequest: ModelRequest = {
       ...request,
-      tools: request.tools.filter((tool) => (tool as { name?: string }).name !== "__denied"),
+      tools: this.live && this.forceFinal
+        ? []
+        : request.tools.filter((tool) => (tool as { name?: string }).name !== "__denied"),
     };
+    if (this.live && this.forceFinal) this.forceFinal = false;
     let response: ModelResponse;
     try {
       response = await this.inner.getResponse(filteredRequest);
