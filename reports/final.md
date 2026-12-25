@@ -16,6 +16,8 @@
 
 CI упал не на коде исправления. Шаги установки, `mise run check` и `Commit messages` прошли успешно. Шаг `Secrets` шаблона выполняет `betterleaks dir --no-banner .`, а установленная версия betterleaks уже не принимает подкоманду `dir` и отвечает `unexpected argument .` с подсказкой `Usage: betterleaks auto [<target> ...] [flags]`. Workflow и `mise.toml` не изменялись: контракт запрещает агенту менять CI. Причина отказа разобрана ниже.
 
+Проверка курса `hexlet-check` на коммите `a203e561745e45d21cf04161e7aa689b1cfaffc5` завершилась ошибкой: контейнер агента не имел настроенного healthcheck, поэтому Compose не смог дождаться готовности сервиса. В корневой `Dockerfile` добавлен `HEALTHCHECK`, проверяющий `GET /health` через встроенный `fetch` Node.js. После исправления локальный контейнер перешёл в статус `healthy`, а [новый запуск `hexlet-check`](https://github.com/sers88/agent-engineering-project-453/actions/runs/51810889973) на коммите `198cae0b7b206a75e9e8b3917c7cd4d7c946a300` завершился успешно.
+
 ## Бесплатная модель
 
 Чужой или утекший API-ключ не использовался. Бесплатный локальный путь: Docker Desktop Model Runner с OpenAI-совместимым Chat Completions API и моделью Qwen3 8B (`huggingface.co/unsloth/qwen3-8b-gguf:Q4_K_M`, Q4_K_M, контекст 32768). В `MODEL_API_KEY` передаётся заглушка `not-needed`, потому что локальный сервер не требует авторизации. Модель работает на GPU NVIDIA GeForce RTX 3080 через llama.cpp, платный ключ и интернет для инференса не нужны.
@@ -103,7 +105,7 @@ docker run -d --rm -p 18080:8080 -e MODEL_API_KEY=not-needed incident-agent
 curl -sS http://127.0.0.1:18080/health
 ```
 
-Сборка образа проходит, `/health` возвращает 200 и `{"ok":true,"toolsHash":"7cd96226e9a8447966390d6eb25a4fee3e85b8e7319c28a2a5075d6b6769cc45"}`.
+Сборка образа проходит, `/health` возвращает 200 и `{"ok":true,"toolsHash":"7cd96226e9a8447966390d6eb25a4fee3e85b8e7319c28a2a5075d6b6769cc45"}`. В образе задан `HEALTHCHECK`: `docker inspect --format '{{.State.Health.Status}}' incident-agent-smoke` возвращает `healthy`. Проверку готовности требует `docs/contracts.md`.
 
 ## Live-прогон с настоящей моделью
 
@@ -178,7 +180,7 @@ curl -sS http://127.0.0.1:18080/health
 - conventional commit message и заголовок PR: `fix: repair incident <key>`;
 - повторное обновление существующей ветки: новый коммит получает родителем текущую вершину ветки и обновляет ref без force, как требует контракт подставного GitHub; это закреплено отдельным тестом.
 
-Docker-образ собран после изменений: `docker build -t incident-agent .` завершился с кодом 0. В образе Node 26.15.1, pnpm 12.11.2, git 2.39.5, GNU Make 4.3 и заранее заполненное хранилище зависимостей incident-lab в `/opt/incident-pnpm-store`. `docker compose config` проходит, Compose передаёт `MODEL_API_KEY=not-needed` по умолчанию.
+Docker-образ собран после изменений: `docker build -t incident-agent .` завершился с кодом 0. В образе Node 26.15.1, pnpm 12.11.2, git 2.39.5, GNU Make 4.3 и заранее заполненное хранилище зависимостей incident-lab в `/opt/incident-pnpm-store`. `docker compose config` проходит, Compose передаёт `MODEL_API_KEY=not-needed` по умолчанию. После добавления `HEALTHCHECK` контейнер, запущенный из образа, перешёл в состояние `healthy`.
 
 ## Журнал действий
 
@@ -201,6 +203,7 @@ Docker-образ собран после изменений: `docker build -t i
 17. Четвёртый live-запуск упал на `MODEL_ERROR`: модель написала регрессионный тест с кириллическим ожидаемым URL, `run_checks` возвращал `passed: false`, и модель повторяла `run_checks` до переполнения контекста 32768 токенов. В промпты добавлен латинский пример `searchUrl("laptop")` и ожидание `/api/search?q=laptop`, в результат `run_checks` добавлена подсказка `nextAction`, а после успешного `run_checks` модель принудительно получает запрос без инструментов для финального JSON-отчёта.
 18. Пятый live-запуск завершил расследование, исправление, проверки и публикацию: коммит `3dcf1e4484008e5fb9f72e46d62b64a2eaeca6d0`, issue #4 и PR #5 обновлены без дублей, CI вернул `failure` на шаге `Secrets` из-за несовместимости `betterleaks dir` в шаблоне.
 19. Код публикации возвращён к контрактному fast-forward обновлению существующей ветки (новый коммит от текущей вершины, ref без force); добавлен тест на родителя и параметры обновления ref. Собственные проверки: 23 теста проходят, линтер без ошибок.
+20. Проверка курса `hexlet-check` выявила отсутствие `HEALTHCHECK` в корневом `Dockerfile`: сервис агента не достигал готовности. Добавлена проверка `GET /health` через `fetch` Node.js с интервалом 2 секунды и 15 повторами. Образ пересобран, контейнер получил статус `healthy`, новый запуск `hexlet-check` завершился успешно.
 
 ## Разобранные отказы
 
@@ -210,6 +213,8 @@ Docker-образ собран после изменений: `docker build -t i
 
 CI в реальном репозитории упал на шаге `Secrets` workflow `Check`. Шаг вызывает `betterleaks dir --no-banner .`, а установленная из `mise.toml` последняя версия betterleaks поддерживает вызов `betterleaks auto [<target> ...]` и отклоняет `dir` как неожиданный аргумент. Это несовместимость закреплённого в шаблоне workflow с текущей версией инструмента, а не дефект исправления или регрессионного теста. Шаги `mise run setup`, `mise run check` и `Commit messages` прошли, включая commitlint для коммита `fix: repair incident 49f826090fbbb527d9218cc6`. Workflow `PR Title` в этом репозитории завершается `startup_failure` без запуска job на всех PR, включая Dependabot, что также указывает на настройку шаблона, а не на содержимое PR. Workflow `check.yml`, `pr-title.yml` и `mise.toml` не изменялись.
 
+Проверка курса `hexlet-check` на коммите `a203e561745e45d21cf04161e7aa689b1cfaffc5` завершилась ошибкой `container source-app-1 has no healthcheck configured`: в корневом `Dockerfile` не было инструкции `HEALTHCHECK`, хотя `docs/contracts.md` требует включить проверку готовности. Добавлена проверка `GET http://127.0.0.1:$PORT/health` через `node -e` с `fetch`, без установки дополнительных пакетов. Локальный контейнер перешёл в статус `healthy`, после push [запуск 51810889973](https://github.com/sers88/agent-engineering-project-453/actions/runs/51810889973) завершился успешно. Файл workflow `.github/workflows/hexlet-check.yml` не изменялся.
+
 ## Итог по шагу 7
 
 1. Репозиторий `sers88/incident-lab` создан из шаблона, стенд и нагрузка отработали, событие получено.
@@ -217,3 +222,4 @@ CI в реальном репозитории упал на шаге `Secrets` w
 3. Реальные ссылки, SHA, ветка, версии и результаты CI сохранены в этом отчёте, `var/live-result.json` и `var/state-live.json`.
 4. Повторный `phase=ci` проверен, модель при этом не вызывается.
 5. Исходники агента, тесты и отчёт зафиксированы в Git и отправлены в репозиторий курса.
+6. В `Dockerfile` добавлен `HEALTHCHECK` для `/health`; локальный контейнер стал `healthy`, проверка курса `hexlet-check` прошла успешно.
