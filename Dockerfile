@@ -24,6 +24,8 @@ ENV HOST=0.0.0.0
 ENV PORT=8080
 EXPOSE 8080
 
+HEALTHCHECK --interval=2s --timeout=2s --retries=15 CMD ["node", "-e", "fetch('http://127.0.0.1:'+process.env.PORT+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+
 # Readiness check of the assembled environment.
 RUN node --version && pnpm --version && git --version && make --version \
     && test -d /opt/incident-pnpm-store
